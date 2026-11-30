@@ -73,8 +73,8 @@ OPENAI_MODEL: '', // 如 'gpt-4o-mini'
 MAX_EVENTS_PER_RUN: 20, // 一次最多写入几条，避免某天异常刷屏
 };
 
-// 品类白名单：模型输出不在此列的一律归为「综合」
-const CATEGORIES = ['奶茶', '咖啡', '综合', '餐饮快餐', '零食饮料', '潮玩文创', '美妆个护', '服饰鞋包', '数码家电', '零售便利', '游戏文娱', '生活日用', '其他'];
+// 品类白名单：模型输出不在此列的一律归为「其他」
+const CATEGORIES = ['奶茶', '咖啡', '餐饮美食', '购物', '美妆个护', '服饰鞋包', '潮玩手办', '游戏文娱', '数码家电', '生活日用', '其他'];
 
 // ================= 模拟数据（仅 --mock 测试用，明显是假的，绝不会写库） =================
 const MOCK_SEARCH_RESULTS = [
@@ -282,7 +282,7 @@ ${numbered}
 - brand（必填）：品牌，如「喜茶」
 - partner（可空）：联名对象，如「合味道」；纯优惠活动填 null
 - type（必填）：只能是 "collab"（联名）、"promo"（优惠活动）或 "new"（新品发售）；新品发售指没有联名对象、没有优惠、只是新产品上市
-- category（必填）：只能是 "奶茶"、"咖啡"、"综合"、"餐饮快餐"、"零食饮料"、"潮玩文创"、"美妆个护"、"服饰鞋包"、"数码家电"、"零售便利"、"游戏文娱"、"生活日用"、"其他" 之一（共 13 个）
+- category（必填）：只能是 "奶茶"、"咖啡"、"餐饮美食"、"购物"、"美妆个护"、"服饰鞋包"、"潮玩手办"、"游戏文娱"、"数码家电"、"生活日用"、"其他" 之一（共 11 个）；分类规则：便利店/商超/电商平台/会员类活动归入"购物"，星巴克、瑞幸等咖啡品牌归入"咖啡"，餐饮、零食、饮品归入"餐饮美食"，不要用"综合"
 - start_date（必填）：开始日期，格式 YYYY-MM-DD；未知则填搜索结果里的发布日期
 - end_date（可空）：结束日期，格式 YYYY-MM-DD；未知或售完即止填 null
 - description（必填）：一两句话介绍活动内容，只写搜索结果里提到的信息
@@ -372,7 +372,7 @@ title: title.slice(0, 60),
 brand: brand.slice(0, 20),
 partner: ev.partner? String(ev.partner).trim().slice(0, 30): null,
 type: (ev.type === 'promo' || ev.type === 'bogo')? 'promo': (ev.type === 'new'? 'new': 'collab'),
-category: CATEGORIES.includes(ev.category)? ev.category: '综合',
+category: CATEGORIES.includes(ev.category)? ev.category: '其他',
 start_date: start,
 end_date: end && end >= start? end: null,
 description: String(ev.description || '').trim().slice(0, 500) || '详情见来源链接。',
