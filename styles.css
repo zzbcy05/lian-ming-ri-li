@@ -221,6 +221,8 @@ body {
   margin-bottom: 14px;
 }
 .chips { display: flex; gap: 8px; }
+#categoryChips { flex: 1 1 100%; flex-wrap: wrap; }
+.chip-count { opacity: .6; font-size: 12px; margin-left: 3px; }
 .chip {
   border: 1px solid var(--line);
   background: var(--paper-card);

@@ -86,7 +86,7 @@
     },
     {
       id: 'demo-06', title: '美团会员惊喜多选 1 · 0 元饮品', brand: '美团', partner: null,
-      type: 'promo', category: '综合', start_date: '2026-01-01', end_date: '2026-12-31',
+      type: 'promo', category: '餐饮美食', start_date: '2026-01-01', end_date: '2026-12-31',
       description: 'L3 及以上会员每周五 0 点起可从权益池 0 元领 1 项权益，饮品权益覆盖蜜雪冰城、古茗、喜茶、奈雪、瑞幸、星巴克、库迪、茶百道等品牌，到店核销，每周权益池先到先得。',
       price_note: '0 元领，每周 1 项',
       source_url: 'https://source.meituan.com/meituan-member/surprise-pick-1',
@@ -113,7 +113,7 @@
     },
     {
       id: 'demo-09', title: '泡泡玛特 DIMOO 双线新品开售', brand: '泡泡玛特', partner: null,
-      type: 'new', category: '潮玩文创', start_date: '2026-11-05', end_date: null,
+      type: 'new', category: '潮玩手办', start_date: '2026-11-05', end_date: null,
       description: '11 月 5 日晚三线齐发：DIMOO「飞行幻想」手办盲盒单盒 69 元（12 常规 + 1 隐藏）、DIMOO「今日心情预报」搪胶毛绒盲盒单只 129 元（6 常规 + 1 隐藏），线下门店 11 月 6 日跟进。是 Q3 财报后首个非 LABUBU IP 的接棒测试。',
       price_note: null,
       source_url: 'https://ibtefair.com/NewsDetail/9218540.html',
@@ -552,11 +552,36 @@
       });
   }
 
+  /* ================= 品类：按活动性质分（2026-11-30） =================
+     库里旧值通过 displayCategory 映射到新品类，不改数据库；
+     自动搜集（scripts/collect.mjs）直接用新品类入库。 */
+  var CATEGORY_ORDER = ['奶茶', '咖啡', '餐饮美食', '购物', '美妆个护', '服饰鞋包', '潮玩手办', '游戏文娱', '数码家电', '生活日用', '其他'];
+  var CATEGORY_MAP = {
+    '奶茶': '奶茶', '咖啡': '咖啡',
+    '餐饮快餐': '餐饮美食', '零食饮料': '餐饮美食',
+    '零售便利': '购物',
+    '潮玩文创': '潮玩手办',
+    '美妆个护': '美妆个护', '服饰鞋包': '服饰鞋包',
+    '游戏文娱': '游戏文娱', '数码家电': '数码家电',
+    '生活日用': '生活日用', '其他': '其他'
+  };
+  // “综合”是旧的杂物筐，库里只有 2 条，按品牌分流
+  function displayCategory(ev) {
+    var c = ev.category || '其他';
+    if (c === '综合') {
+      var hay = (ev.brand || '') + ' ' + (ev.title || '');
+      if (hay.indexOf('星巴克') !== -1 || hay.indexOf('瑞幸') !== -1 || hay.indexOf('库迪') !== -1) return '咖啡';
+      if (hay.indexOf('美团') !== -1) return '餐饮美食';
+      return '购物';
+    }
+    return CATEGORY_MAP[c] || '其他';
+  }
+
   /* ================= 渲染：今日活动 ================= */
   function passesListFilters(ev) {
     var q = state.search.trim().toLowerCase();
     if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return false;
-    if (state.categoryFilter !== 'all' && ev.category !== state.categoryFilter) return false;
+    if (state.categoryFilter !== 'all' && displayCategory(ev) !== state.categoryFilter) return false;
     if (q) {
       var hay = ((ev.title || '') + ' ' + (ev.brand || '') + ' ' + (ev.partner || '')).toLowerCase();
       if (hay.indexOf(q) === -1) return false;
@@ -606,14 +631,45 @@
         (ev.description ? '<span class="event-desc">' + esc(ev.description) + '</span>' : '') +
         '<span class="event-meta">' +
           '<span>' + esc(ev.brand) + (ev.partner ? ' × ' + esc(ev.partner) : '') + '</span>' +
-          '<span>' + esc(ev.category) + '</span>' +
+          '<span>' + esc(displayCategory(ev)) + '</span>' +
           (ev.price_note ? '<span class="price">' + esc(ev.price_note) + '</span>' : '') +
         '</span>' +
       '</span>' +
     '</button>';
   }
 
+  function chipCount(n) { return '<span class="chip-count">' + n + '</span>'; }
+
+  // 品类 chips：只显示今天有活动的品类，数量 = 在当前类型/搜索下、该品类的活动数
+  function buildCategoryChips() {
+    var box = $('categoryChips');
+    if (!box) return;
+    var today = todayStr();
+    var counts = {};
+    state.events.forEach(function (ev) {
+      if (!isActiveOn(ev, today) || ev.type === 'new') return;
+      if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return;
+      var q = state.search.trim().toLowerCase();
+      if (q) {
+        var hay = ((ev.title || '') + ' ' + (ev.brand || '') + ' ' + (ev.partner || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return;
+      }
+      var c = displayCategory(ev);
+      counts[c] = (counts[c] || 0) + 1;
+    });
+    var total = 0;
+    Object.keys(counts).forEach(function (k) { total += counts[k]; });
+    if (state.categoryFilter !== 'all' && !counts[state.categoryFilter]) state.categoryFilter = 'all';
+    var html = '<button class="chip' + (state.categoryFilter === 'all' ? ' active' : '') + '" data-category="all">全部' + chipCount(total) + '</button>';
+    CATEGORY_ORDER.forEach(function (c) {
+      if (!counts[c]) return;
+      html += '<button class="chip' + (state.categoryFilter === c ? ' active' : '') + '" data-category="' + esc(c) + '">' + esc(c) + chipCount(counts[c]) + '</button>';
+    });
+    box.innerHTML = html;
+  }
+
   function renderToday() {
+    buildCategoryChips();
     var today = todayStr();
     var active = state.events.filter(function (ev) {
       return isActiveOn(ev, today) && ev.type !== 'new';
@@ -793,7 +849,7 @@
     var st = statusOf(ev, today);
     var typeCls = ev.type === 'promo' ? 'promo' : (ev.type === 'new' ? 'new' : 'collab');
     var badges = '<span class="badge badge-' + typeCls + '">' +
-      typeLabel(ev.type) + '</span><span class="badge badge-upcoming">' + esc(ev.category) + '</span>';
+      typeLabel(ev.type) + '</span><span class="badge badge-upcoming">' + esc(displayCategory(ev)) + '</span>';
     if (ev.origin === 'user' || ev.source_label) {
       badges += '<span class="badge badge-user">' + esc(ev.source_label || '网友投稿') + '</span>';
     }
@@ -925,21 +981,25 @@
       t.addEventListener('click', function () { setView(t.getAttribute('data-view')); });
     });
 
-    // 类型筛选
+    // 类型筛选（只动类型 chips，别碰品类 chips）
     $('typeChips').addEventListener('click', function (e) {
       var btn = e.target.closest('.chip');
       if (!btn) return;
-      document.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
+      document.querySelectorAll('#typeChips .chip').forEach(function (c) { c.classList.remove('active'); });
       btn.classList.add('active');
       state.typeFilter = btn.getAttribute('data-type');
       renderToday();
     });
 
-    // 品类 + 搜索
-    $('categoryFilter').addEventListener('change', function (e) {
-      state.categoryFilter = e.target.value;
+    // 品类筛选（chips，带数量）
+    $('categoryChips').addEventListener('click', function (e) {
+      var btn = e.target.closest('.chip');
+      if (!btn) return;
+      state.categoryFilter = btn.getAttribute('data-category');
       renderToday();
     });
+
+    // 搜索
     $('searchInput').addEventListener('input', function (e) {
       state.search = e.target.value;
       renderToday();
