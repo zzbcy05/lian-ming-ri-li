@@ -152,22 +152,34 @@
   }
 
   function dateRangeText(ev) {
-    if (!ev.end_date) return shortDate(ev.start_date) + ' 起 · 售完即止';
+    if (!ev.end_date) return shortDate(ev.start_date) + ' 起 · 预计 ' + shortDate(effectiveEndDate(ev)) + ' 下线';
     if (ev.start_date === ev.end_date) return shortDate(ev.start_date);
     return shortDate(ev.start_date) + ' – ' + shortDate(ev.end_date);
   }
 
-  // 活动在某天是否进行中（end_date 为空视为长期进行）
+  // 没结束日期的活动：默认有效期 30 天（从开始日起），到期自动下线（2026-11-30）
+  var NO_END_MAX_DAYS = 30;
+  function addDays(dateStr, days) {
+    var p = dateStr.split('-');
+    var d = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2]));
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+  }
+  function effectiveEndDate(ev) {
+    return ev.end_date || addDays(ev.start_date, NO_END_MAX_DAYS);
+  }
+
+  // 活动在某天是否进行中（没结束日期的按开始日+30 天算）
   function isActiveOn(ev, dateStr) {
     if (dateStr < ev.start_date) return false;
-    if (ev.end_date && dateStr > ev.end_date) return false;
+    if (dateStr > effectiveEndDate(ev)) return false;
     return true;
   }
 
   function statusOf(ev, dateStr) {
     if (dateStr < ev.start_date) return 'upcoming';
-    if (ev.end_date && dateStr > ev.end_date) return 'ended';
-    if (ev.end_date === dateStr) return 'ending';
+    if (dateStr > effectiveEndDate(ev)) return 'ended';
+    if (effectiveEndDate(ev) === dateStr) return 'ending';
     return 'active';
   }
 
@@ -596,8 +608,8 @@
       .filter(function (ev) { return ev.type !== 'new'; })
       .filter(passesListFilters)
       .sort(function (a, b) {
-        // 先按结束时间排（无结束日期的排后面），再按开始时间
-        var ea = a.end_date || '9999-12-31', eb = b.end_date || '9999-12-31';
+        // 先按结束时间排（没结束日期的按开始日+30 天算），再按开始时间
+        var ea = effectiveEndDate(a), eb = effectiveEndDate(b);
         if (ea !== eb) return ea < eb ? -1 : 1;
         return a.start_date < b.start_date ? -1 : 1;
       });
@@ -674,7 +686,7 @@
     var active = state.events.filter(function (ev) {
       return isActiveOn(ev, today) && ev.type !== 'new';
     });
-    var ending = active.filter(function (ev) { return ev.end_date === today; });
+    var ending = active.filter(function (ev) { return effectiveEndDate(ev) === today; });
 
     // 顶部摘要
     var upcomingCount = state.events.filter(function (ev) {
@@ -710,8 +722,9 @@
 
   /* ================= 渲染：新品上新 ================= */
   function renderNew() {
+    var today = todayStr();
     var list = state.events
-      .filter(function (ev) { return ev.type === 'new'; })
+      .filter(function (ev) { return ev.type === 'new' && isActiveOn(ev, today); })
       .sort(function (a, b) { return a.start_date < b.start_date ? 1 : -1; });
     $('newList').innerHTML = list.map(eventRowHTML).join('');
     $('newEmpty').hidden = list.length > 0;
