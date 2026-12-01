@@ -9,7 +9,7 @@
 </head>
 <body>
 
-<!-- ===== 顶部：撕页台历 ===== -->
+<!-- ===== 顶部 ===== -->
 <header class="masthead">
   <div class="masthead-inner">
     <div class="date-card" id="dateCard">
@@ -50,6 +50,7 @@
         <button class="chip" data-type="collab">联名</button>
         <button class="chip" data-type="promo">优惠</button>
       </div>
+      <button class="chip chip-follow" id="followedOnlyBtn" hidden>★ 只看关注</button>
       <div class="chips" id="categoryChips" role="group" aria-label="按品类筛选"></div>
       <label class="search-box">
         <span class="sr-only">搜索活动</span>
@@ -58,6 +59,14 @@
     </div>
 
     <div class="ending-soon" id="endingSoon" hidden></div>
+
+    <div class="ending-wrap" id="endingWrap" hidden>
+      <div class="new-head">
+        <h2>即将结束</h2>
+        <p>3 天内结束的活动，别错过。</p>
+      </div>
+      <div class="event-list" id="endingList"></div>
+    </div>
 
     <div class="event-list" id="todayList"></div>
     <p class="empty" id="todayEmpty" hidden>今天没有符合条件的活动，换个筛选试试，或者去投稿一个吧。</p>
@@ -120,8 +129,12 @@
       <button class="btn btn-primary" id="openPurchaseBtn">手动记一笔</button>
     </div>
     <p class="mine-note" id="mineNote">未登录：购买记录只保存在这台浏览器里。登录后会同步到云端，换设备也能看到。</p>
+    <div class="checkin-wrap" id="checkinWrap" hidden>
+      <h3>我的打卡</h3>
+      <div class="checkin-list" id="checkinList"></div>
+    </div>
     <div class="purchase-list" id="purchaseList"></div>
-    <p class="empty" id="purchaseEmpty">还没有入手记录。从活动详情点「我买了」，或者手动记一笔吧。</p>
+    <p class="empty" id="purchaseEmpty">还没有入手记录。从活动详情点「我买到了」打卡，或者手动记一笔吧。</p>
   </section>
 
   <!-- ===== 新品上新 ===== -->
@@ -369,10 +382,27 @@
   </div>
 </div>
 
+<!-- ===== 分享图弹窗 ===== -->
+<div class="modal-backdrop" id="shareModal" hidden>
+  <div class="modal modal-share" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <button class="modal-close" data-close="shareModal" aria-label="关闭">×</button>
+    <h2 id="shareTitle">分享图</h2>
+    <p class="modal-hint">发朋友圈时配这张图，再把链接贴在文字里，朋友扫码就能看。</p>
+    <canvas id="shareCanvas" class="share-canvas" width="1080" height="1350"></canvas>
+    <p class="share-hint" id="shareHint" hidden>微信内无法直接保存图片，请点右上角“…”选择“在浏览器打开”，再保存。</p>
+    <div class="detail-actions">
+      <button class="btn btn-primary" id="saveShareBtn">保存图片</button>
+      <button class="btn btn-ghost" data-close="shareModal">关闭</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <!-- Supabase JS 客户端（只用于登录与购买记录云端同步；加载失败时网站其余功能照常可用） -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!-- 二维码生成（分享图用；本地文件，不依赖 CDN） -->
+<script src="js/qrcode.min.js"></script>
 <script src="config.js"></script>
 <script src="app.js"></script>
 </body>

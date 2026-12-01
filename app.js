@@ -23,6 +23,9 @@
 
   var DEMO_EVENTS_KEY = 'lmrl_demo_events_v1';
   var PURCHASES_KEY = 'lmrl_purchases_v1';
+  var FOLLOWED_KEY = 'lmrl_followed_brands_v1';   // 关注的品牌（只存本地）
+  var CHECKINS_KEY = 'lmrl_checkins_v1';          // 我的打卡（只存本地；人数统计走云端 checkins 表）
+  var DEVICE_KEY = 'lmrl_device_id_v1';           // 匿名设备 id（打卡去重用，不含个人信息）
 
   // Supabase JS 客户端（只用于登录与购买记录云端同步；CDN 加载失败时为 null，
   // 登录不可用，但看日历、投稿、游客记账这些功能照常可用）
@@ -183,6 +186,65 @@
     return 'active';
   }
 
+  // 还剩几天结束（effectiveEnd - 今天；已结束为负数）
+  function daysLeft(ev) {
+    var ms = parseDate(effectiveEndDate(ev)) - parseDate(todayStr());
+    return Math.round(ms / 86400000);
+  }
+
+  function isWeChat() {
+    return /MicroMessenger/i.test(navigator.userAgent || '');
+  }
+
+  /* ================= 加入手机日历（下载 .ics，2026-12-01） ================= */
+  function icsEscape(s) {
+    return String(s == null ? '' : s)
+      .replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,')
+      .replace(/\r?\n/g, '\\n');
+  }
+
+  function downloadICS(ev) {
+    var today = todayStr();
+    // 日历块只覆盖“剩余有效期”：已开始的从今天起，未开始的从开始日起
+    var start = ev.start_date > today
+      ? ev.start_date
+      : (isActiveOn(ev, today) ? today : ev.start_date);
+    var endExclusive = addDays(effectiveEndDate(ev), 1); // 全天事件的 DTEND 是“不含当天”
+    var dstr = function (s) { return s.replace(/-/g, ''); };
+    var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    var desc = (ev.brand || '') + (ev.partner ? ' × ' + ev.partner : '') +
+      (ev.description ? '\n' + ev.description : '') +
+      (ev.price_note ? '\n' + ev.price_note : '') +
+      '\n活动日历 https://zzbcy05.github.io/lian-ming-ri-li/';
+    var lines = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//活动日历//活动提醒//CN',
+      'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+      'UID:' + icsEscape(String(ev.id)) + '@lian-ming-ri-li',
+      'DTSTAMP:' + stamp,
+      'DTSTART;VALUE=DATE:' + dstr(start),
+      'DTEND;VALUE=DATE:' + dstr(endExclusive),
+      'SUMMARY:' + icsEscape(ev.title),
+      'DESCRIPTION:' + icsEscape(desc)
+    ];
+    if (start > today) {
+      lines.push('BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY',
+        'DESCRIPTION:' + icsEscape(ev.title), 'END:VALARM');
+    }
+    lines.push('END:VEVENT', 'END:VCALENDAR');
+    var blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = '活动日历-' + String(ev.title).replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_').slice(0, 40) + '.ics';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    toast(isWeChat()
+      ? '微信内无法直接保存日历文件，请点右上角“…”用浏览器打开，再点加入日历'
+      : '已下载日历文件，打开后点“添加到日历”');
+  }
+
   function typeLabel(t) {
     if (t === 'promo') return '优惠';
     if (t === 'new') return '新品';
@@ -217,6 +279,10 @@
   var state = {
     events: [],
     purchases: loadJSON(PURCHASES_KEY, []),
+    followedBrands: loadJSON(FOLLOWED_KEY, []),
+    followedOnly: false,
+    checkins: loadJSON(CHECKINS_KEY, []),
+    checkinCounts: {}, // event_id -> 人数（云端 checkins 表聚合；表没建好时为空）
     user: null, // 登录用户（supabase auth user），未登录为 null
     view: 'today',
     typeFilter: 'all',
@@ -234,6 +300,108 @@
     var dow = (x.getDay() + 6) % 7; // 周一=0
     x.setDate(x.getDate() - dow);
     return x;
+  }
+
+  /* ================= 关注品牌 / 打卡（2026-12-01） ================= */
+  // 关注和打卡的“我的”部分只存本地；“多少人买到了”走云端 checkins 表聚合，
+  // 表没建好时前端读数失败会静默降级（不显示人数），不影响打卡本身。
+  function getDeviceId() {
+    var id = null;
+    try { id = localStorage.getItem(DEVICE_KEY); } catch (e) { /* 忽略 */ }
+    if (!id) {
+      id = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+      try { localStorage.setItem(DEVICE_KEY, id); } catch (e) { /* 忽略 */ }
+    }
+    return id;
+  }
+
+  function isFollowing(brand) { return state.followedBrands.indexOf(brand) !== -1; }
+
+  function toggleFollow(brand) {
+    if (!brand) return;
+    var i = state.followedBrands.indexOf(brand);
+    if (i >= 0) {
+      state.followedBrands.splice(i, 1);
+      toast('已取消关注' + brand);
+    } else {
+      state.followedBrands.push(brand);
+      toast('已关注' + brand);
+    }
+    saveJSON(FOLLOWED_KEY, state.followedBrands);
+    if (state.followedOnly && state.followedBrands.length === 0) state.followedOnly = false;
+    renderToday();
+  }
+
+  function isCheckedIn(eventId) {
+    return state.checkins.some(function (c) { return String(c.event_id) === String(eventId); });
+  }
+
+  function addCheckin(ev) {
+    state.checkins.push({ event_id: ev.id, title: ev.title, brand: ev.brand || '', date: todayStr() });
+    saveJSON(CHECKINS_KEY, state.checkins);
+    toast('已打卡，记到「我购买的」啦');
+    if (ONLINE) {
+      state.checkinCounts[ev.id] = (state.checkinCounts[ev.id] || 0) + 1;
+      sbFetch('/checkins', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=ignore-duplicates' },
+        body: JSON.stringify({ event_id: String(ev.id), device_id: getDeviceId() })
+      }).catch(function () { /* 云端计数失败不影响本地打卡 */ });
+    }
+    renderPurchases();
+    renderToday();
+  }
+
+  function removeCheckin(eventId) {
+    state.checkins = state.checkins.filter(function (c) { return String(c.event_id) !== String(eventId); });
+    saveJSON(CHECKINS_KEY, state.checkins);
+    toast('已取消打卡');
+    if (ONLINE) {
+      if (state.checkinCounts[eventId]) {
+        state.checkinCounts[eventId] = Math.max(0, state.checkinCounts[eventId] - 1);
+      }
+      sbFetch('/checkins?event_id=eq.' + encodeURIComponent(String(eventId)) +
+        '&device_id=eq.' + encodeURIComponent(getDeviceId()), { method: 'DELETE' })
+        .catch(function () { /* 忽略 */ });
+    }
+    renderPurchases();
+    renderToday();
+  }
+
+  function toggleCheckin(ev) {
+    if (isCheckedIn(ev.id)) removeCheckin(ev.id);
+    else addCheckin(ev);
+  }
+
+  // 读云端打卡人数：一次查出当前可见活动的全部打卡行，前端按 event_id 计数
+  function loadCheckinCounts() {
+    if (!ONLINE) return Promise.resolve();
+    var today = todayStr();
+    var ids = [];
+    var seen = {};
+    state.events.forEach(function (ev) {
+      if (ev.type === 'new') return;
+      if (!isActiveOn(ev, today) && ev.start_date <= today) return; // 只统计进行中 + 即将开始的
+      if (!seen[ev.id]) { seen[ev.id] = true; ids.push(ev.id); }
+    });
+    if (!ids.length) return Promise.resolve();
+    var q = ids.slice(0, 200).map(function (id) { return encodeURIComponent(String(id)); }).join(',');
+    return sbFetch('/checkins?select=event_id&event_id=in.(' + q + ')&limit=2000')
+      .then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (rows) {
+        var counts = {};
+        (rows || []).forEach(function (r) { counts[r.event_id] = (counts[r.event_id] || 0) + 1; });
+        state.checkinCounts = counts;
+        renderToday();
+        renderNew();
+      })
+      .catch(function (err) {
+        // checkins 表还没建好时走到这里：不显示人数，不报错
+        console.warn('打卡数读取失败（checkins 表可能还没建好）：', err);
+      });
   }
 
   function sbFetch(path, options) {
@@ -593,6 +761,7 @@
   function passesListFilters(ev) {
     var q = state.search.trim().toLowerCase();
     if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return false;
+    if (state.followedOnly && state.followedBrands.indexOf(ev.brand) === -1) return false;
     if (state.categoryFilter !== 'all' && displayCategory(ev) !== state.categoryFilter) return false;
     if (q) {
       var hay = ((ev.title || '') + ' ' + (ev.brand || '') + ' ' + (ev.partner || '')).toLowerCase();
@@ -627,6 +796,8 @@
     }
     if (st === 'ending') badges += '<span class="badge badge-ending">今日截止</span>';
     if (st === 'upcoming') badges += '<span class="badge badge-upcoming">即将开始</span>';
+    var dl = daysLeft(ev);
+    if (st === 'active' && dl >= 1 && dl <= 3) badges += '<span class="badge badge-soon">剩 ' + dl + ' 天</span>';
 
     return '<button class="event-row type-' + esc(ev.type) + '" data-event-id="' + esc(ev.id) + '">' +
       '<span class="date-col">' +
@@ -642,9 +813,11 @@
         '</span>' +
         (ev.description ? '<span class="event-desc">' + esc(ev.description) + '</span>' : '') +
         '<span class="event-meta">' +
-          '<span>' + esc(ev.brand) + (ev.partner ? ' × ' + esc(ev.partner) : '') + '</span>' +
+          '<span>' + (isFollowing(ev.brand) ? '<span class="follow-star" title="已关注">★ </span>' : '') + esc(ev.brand) + (ev.partner ? ' × ' + esc(ev.partner) : '') + '</span>' +
           '<span>' + esc(displayCategory(ev)) + '</span>' +
           (ev.price_note ? '<span class="price">' + esc(ev.price_note) + '</span>' : '') +
+          (state.checkinCounts[ev.id] ? '<span class="checkin-count">' + state.checkinCounts[ev.id] + ' 人买到了</span>' : '') +
+          (isCheckedIn(ev.id) ? '<span class="checked-mark">已打卡 ✓</span>' : '') +
         '</span>' +
       '</span>' +
     '</button>';
@@ -661,6 +834,7 @@
     state.events.forEach(function (ev) {
       if (!isActiveOn(ev, today) || ev.type === 'new') return;
       if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return;
+      if (state.followedOnly && state.followedBrands.indexOf(ev.brand) === -1) return;
       var q = state.search.trim().toLowerCase();
       if (q) {
         var hay = ((ev.title || '') + ' ' + (ev.brand || '') + ' ' + (ev.partner || '')).toLowerCase();
@@ -704,6 +878,26 @@
         ending.map(function (ev) { return esc(ev.title); }).join('、') + '，别错过了。';
     } else {
       box.hidden = true;
+    }
+
+    // 即将结束（3 天内结束，含今日；最多 6 条）
+    var endingList = active.filter(function (ev) {
+      var d = daysLeft(ev);
+      return d >= 0 && d <= 3;
+    }).sort(function (a, b) {
+      var ea = effectiveEndDate(a), eb = effectiveEndDate(b);
+      if (ea !== eb) return ea < eb ? -1 : 1;
+      return a.start_date < b.start_date ? -1 : 1;
+    }).slice(0, 6);
+    $('endingList').innerHTML = endingList.map(eventRowHTML).join('');
+    $('endingWrap').hidden = endingList.length === 0;
+
+    // 只看关注 chip：有关注品牌时才出现，带数量
+    var fb = $('followedOnlyBtn');
+    if (fb) {
+      fb.hidden = state.followedBrands.length === 0;
+      fb.textContent = '★ 只看关注（' + state.followedBrands.length + '）';
+      fb.classList.toggle('active', state.followedOnly);
     }
 
     var list = filteredTodayEvents();
@@ -832,6 +1026,26 @@
       '</div>';
     }).join('');
     $('purchaseEmpty').hidden = state.purchases.length > 0;
+    renderCheckins();
+  }
+
+  // 我的打卡列表（“我购买的”页内单独一段，不计入累计花费）
+  function renderCheckins() {
+    var wrap = $('checkinWrap');
+    if (!wrap) return;
+    var list = state.checkins.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    $('checkinList').innerHTML = list.map(function (c) {
+      return '<div class="checkin-row">' +
+        '<div class="c-main">' +
+          '<p class="c-title">' + esc(c.title) + '</p>' +
+          '<p class="c-sub">' + esc(c.brand || '') + (c.brand ? ' · ' : '') + esc(c.date) + ' 打卡</p>' +
+        '</div>' +
+        '<div class="c-actions">' +
+          '<button class="link-btn danger" data-uncheck="' + esc(c.event_id) + '">取消打卡</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    wrap.hidden = list.length === 0;
   }
 
   function renderAll() {
@@ -869,6 +1083,8 @@
     if (st === 'ending') badges += '<span class="badge badge-ending">今日截止</span>';
     if (st === 'upcoming') badges += '<span class="badge badge-upcoming">即将开始</span>';
     if (st === 'ended') badges += '<span class="badge badge-upcoming">已结束</span>';
+    var dl = daysLeft(ev);
+    if (st === 'active' && dl >= 1 && dl <= 3) badges += '<span class="badge badge-soon">剩 ' + dl + ' 天</span>';
 
     var html =
       '<div class="detail-head">' +
@@ -885,11 +1101,18 @@
           '<div class="oc-name">' + esc(ev.order_name) + '</div>' +
           '<p class="oc-hint">' + esc(ev.order_hint || '微信搜索该小程序点单') + '（微信小程序无法从网页直接跳转）</p></div>'
         : '') +
+      (state.checkinCounts[ev.id]
+        ? '<p class="detail-count">已有 <strong>' + state.checkinCounts[ev.id] + ' 人</strong>买到了</p>'
+        : '') +
       '<div class="detail-actions">' +
+        '<button class="btn btn-primary' + (isCheckedIn(ev.id) ? ' is-checked' : '') + '" id="detailCheckinBtn">' + (isCheckedIn(ev.id) ? '✓ 已打卡' : '我买到了') + '</button>' +
+        '<button class="btn btn-ghost" id="detailBuyBtn">记一笔</button>' +
+        '<button class="btn btn-ghost" id="detailCalBtn">加入日历</button>' +
+        '<button class="btn btn-ghost" id="detailShareBtn">生成分享图</button>' +
+        '<button class="btn btn-ghost' + (isFollowing(ev.brand) ? ' is-following' : '') + '" id="detailFollowBtn">' + (isFollowing(ev.brand) ? '★ 已关注' : '☆ 关注品牌') + '</button>' +
         (ev.source_url
           ? '<a class="btn btn-ghost" href="' + esc(ev.source_url) + '" target="_blank" rel="noopener">查看来源</a>'
           : '') +
-        '<button class="btn btn-primary" id="detailBuyBtn">我买了</button>' +
       '</div>';
 
     $('detailBody').innerHTML = html;
@@ -898,6 +1121,126 @@
       closeModal('detailModal');
       openPurchaseForm({ event_id: ev.id, title: ev.title, brand: ev.brand });
     });
+    $('detailCheckinBtn').addEventListener('click', function () {
+      toggleCheckin(ev);
+      openDetail(ev.id); // 刷新弹窗里的打卡状态
+    });
+    $('detailCalBtn').addEventListener('click', function () { downloadICS(ev); });
+    $('detailShareBtn').addEventListener('click', function () { openShare(ev); });
+    $('detailFollowBtn').addEventListener('click', function () {
+      toggleFollow(ev.brand);
+      openDetail(ev.id); // 刷新弹窗里的关注状态
+    });
+  }
+
+  /* ================= 单活动分享图（canvas 手绘 + 二维码，2026-12-01） ================= */
+  function wrapCanvasText(ctx, text, maxWidth) {
+    var lines = [];
+    var cur = '';
+    for (var i = 0; i < text.length; i++) {
+      var next = cur + text[i];
+      if (ctx.measureText(next).width > maxWidth && cur) {
+        lines.push(cur);
+        cur = text[i];
+      } else {
+        cur = next;
+      }
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawShareImage(ev) {
+    var canvas = $('shareCanvas');
+    var ctx = canvas.getContext('2d');
+    var W = 1080, H = 1350;
+    var SERIF = '"Songti SC", "Noto Serif CJK SC", "STSong", serif';
+    var SANS = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+
+    ctx.fillStyle = '#faf6ee';
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = '#1b1a17';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(36, 36, W - 72, H - 72);
+    ctx.strokeStyle = 'rgba(27,26,23,.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(48, 48, W - 96, H - 96);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#a8a198';
+    ctx.font = '500 30px ' + SANS;
+    ctx.fillText('A C T I V I T Y   C A L E N D A R', W / 2, 122);
+    ctx.fillStyle = '#a98a56';
+    ctx.fillRect(W / 2 - 32, 150, 64, 3);
+
+    // 标题（宋体，最多 3 行；整块在 250–410 区间内居中）
+    ctx.fillStyle = '#1b1a17';
+    ctx.font = '700 64px ' + SERIF;
+    var lines = wrapCanvasText(ctx, ev.title, 880).slice(0, 3);
+    var firstY = 340 - (lines.length - 1) * 42;
+    lines.forEach(function (ln, i) { ctx.fillText(ln, W / 2, firstY + i * 84); });
+
+    ctx.fillStyle = '#6f6a61';
+    ctx.font = '400 36px ' + SANS;
+    ctx.fillText((ev.brand || '') + (ev.partner ? ' × ' + ev.partner : ''), W / 2, 520);
+    ctx.font = '400 32px ' + SANS;
+    ctx.fillText(dateRangeText(ev), W / 2, 580);
+
+    // 三色圆点分隔（联名红 / 优惠青 / 新品紫）
+    var dots = ['#b42318', '#0e6b62', '#6d28d9'];
+    dots.forEach(function (c, i) {
+      ctx.fillStyle = c;
+      ctx.beginPath();
+      ctx.arc(W / 2 - 40 + i * 40, 660, 8, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // 二维码（白底圆角卡片）
+    var qr = qrcode(0, 'M');
+    qr.addData('https://zzbcy05.github.io/lian-ming-ri-li/');
+    qr.make();
+    var n = qr.getModuleCount();
+    var size = 280, qx = (W - size) / 2, qy = 730;
+    ctx.fillStyle = '#ffffff';
+    roundRectPath(ctx, qx - 24, qy - 24, size + 48, size + 48, 16);
+    ctx.fill();
+    var cell = size / n;
+    ctx.fillStyle = '#1b1a17';
+    for (var r = 0; r < n; r++) {
+      for (var c = 0; c < n; c++) {
+        if (qr.isDark(r, c)) ctx.fillRect(qx + c * cell, qy + r * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+
+    ctx.fillStyle = '#1b1a17';
+    ctx.font = '500 34px ' + SANS;
+    ctx.fillText('扫码打开', W / 2, 1120);
+    ctx.fillStyle = '#6f6a61';
+    ctx.font = '400 26px ' + SANS;
+    ctx.fillText('zzbcy05.github.io/lian-ming-ri-li', W / 2, 1168);
+    ctx.fillStyle = '#a8a198';
+    ctx.font = '400 24px ' + SANS;
+    ctx.fillText('活动日历 · 每天早上 8 点更新', W / 2, 1262);
+  }
+
+  function openShare(ev) {
+    if (typeof qrcode === 'undefined') {
+      toast('分享图组件加载失败，请检查网络后重试');
+      return;
+    }
+    drawShareImage(ev);
+    $('shareHint').hidden = !isWeChat();
+    openModal('shareModal');
   }
 
   function openPurchaseForm(prefill) {
@@ -1015,6 +1358,12 @@
     // 搜索
     $('searchInput').addEventListener('input', function (e) {
       state.search = e.target.value;
+      renderToday();
+    });
+
+    // 只看关注
+    $('followedOnlyBtn').addEventListener('click', function () {
+      state.followedOnly = !state.followedOnly;
       renderToday();
     });
 
@@ -1333,6 +1682,30 @@
         }
       }
     });
+
+    // 取消打卡（事件委托）
+    $('checkinList').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-uncheck]');
+      if (!btn) return;
+      removeCheckin(btn.getAttribute('data-uncheck'));
+    });
+
+    // 保存分享图
+    $('saveShareBtn').addEventListener('click', function () {
+      var canvas = $('shareCanvas');
+      canvas.toBlob(function (blob) {
+        if (!blob) { toast('保存失败，请重试'); return; }
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = '活动分享图.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+        toast(isWeChat() ? '微信内无法直接保存图片，请点右上角“…”用浏览器打开再保存' : '图片已保存，去朋友圈发吧');
+      }, 'image/png');
+    });
   }
 
   /* ================= 启动 ================= */
@@ -1341,5 +1714,8 @@
   if (!ONLINE) { $('demoBanner').hidden = false; }
   renderAuthUI();
   initAuth();
-  loadEvents().then(function () { renderAll(); });
+  loadEvents().then(function () { renderAll(); }).then(loadCheckinCounts);
+  // 首次打开 1 秒后加 .settled：卡片依次浮现的动效只播一次，
+  // 之后搜索 / 筛选重渲染不再重播
+  setTimeout(function () { document.documentElement.classList.add('settled'); }, 1000);
 })();
