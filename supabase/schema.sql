@@ -143,6 +143,49 @@ begin
   end if;
 end $$;
 
+-- ============ checkins：活动打卡计数（匿名，按设备去重） ============
+-- “我买到了”打卡：每台设备对每个活动只记一次；
+-- 前端按 event_id 聚合计数，展示“X 人买到了”。
+-- event_id 用 text 不做外键（演示活动的 demo-xx 也能打卡）。
+create table if not exists public.checkins (
+  id uuid primary key default gen_random_uuid(),
+  event_id text not null,                  -- 活动 id
+  device_id text not null,                 -- 浏览器生成的匿名设备 id（存在 localStorage，不含个人信息）
+  created_at timestamptz not null default now(),
+  unique (event_id, device_id)
+);
+
+create index if not exists checkins_event_id_idx on public.checkins (event_id);
+
+alter table public.checkins enable row level security;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'checkins' and policyname = 'checkins_select_all'
+  ) then
+    create policy "checkins_select_all" on public.checkins
+      for select using (true);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'checkins' and policyname = 'checkins_insert_all'
+  ) then
+    create policy "checkins_insert_all" on public.checkins
+      for insert with check (true);
+  end if;
+
+  if not exists (
+    select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'checkins' and policyname = 'checkins_delete_all'
+  ) then
+    create policy "checkins_delete_all" on public.checkins
+      for delete using (true);
+  end if;
+end $$;
+
 -- ============ 迁移：给已建好的 events 表扩展 origin（加入 'auto'） ============
 -- v1 建表时 origin 只允许 seed / user / manual；自动 AI 搜集写入的活动用 'auto'。
 -- 全新执行本文件时建表已包含 'auto'，这段只是重复确认，不会报错。
