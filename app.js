@@ -1131,6 +1131,7 @@
         '<button class="btn btn-primary' + (isCheckedIn(ev.id) ? ' is-checked' : '') + '" id="detailCheckinBtn">' + (isCheckedIn(ev.id) ? '✓ 已打卡' : '我买到了') + '</button>' +
         '<button class="btn btn-ghost" id="detailBuyBtn">记一笔</button>' +
         '<button class="btn btn-ghost" id="detailCalBtn">加入日历</button>' +
+        '<button class="btn btn-ghost" id="detailStoreBtn">📍 最近门店</button>' +
         '<button class="btn btn-ghost" id="detailShareBtn">生成分享图</button>' +
         '<button class="btn btn-ghost' + (isFollowing(ev.brand) ? ' is-following' : '') + '" id="detailFollowBtn">' + (isFollowing(ev.brand) ? '★ 已关注' : '☆ 关注品牌') + '</button>' +
         (ev.source_url
@@ -1149,11 +1150,42 @@
       openDetail(ev.id); // 刷新弹窗里的打卡状态
     });
     $('detailCalBtn').addEventListener('click', function () { downloadICS(ev); });
+    $('detailStoreBtn').addEventListener('click', function () { openNearestStore(ev); });
     $('detailShareBtn').addEventListener('click', function () { openShare(ev); });
     $('detailFollowBtn').addEventListener('click', function () {
       toggleFollow(ev.brand);
       openDetail(ev.id); // 刷新弹窗里的关注状态
     });
+  }
+
+  // 最近门店：拿到定位后跳高德地图按品牌搜附近门店（手机上会尝试唤起高德 App）；
+  // 拿不到定位（拒绝授权/超时/不支持）就只带品牌关键词打开地图，由地图自己定位。
+  function openNearestStore(ev) {
+    var kw = encodeURIComponent(ev.brand || '');
+    var open = function (center) {
+      var url = 'https://uri.amap.com/search?keyword=' + kw +
+        (center ? '&center=' + center : '') +
+        '&view=map&coordinate=wgs84&callnative=1&src=lianmingrili';
+      window.open(url, '_blank', 'noopener');
+    };
+    if (!navigator.geolocation) { open(null); return; }
+    var done = false;
+    var timer = setTimeout(function () { if (!done) { done = true; open(null); } }, 5000);
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        open(pos.coords.longitude.toFixed(6) + ',' + pos.coords.latitude.toFixed(6));
+      },
+      function () {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        open(null);
+      },
+      { timeout: 4500, maximumAge: 300000 }
+    );
   }
 
   /* ================= 单活动分享图（canvas 手绘 + 二维码，2026-12-01） ================= */
