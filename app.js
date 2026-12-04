@@ -784,6 +784,21 @@
       });
   }
 
+  // 是否近 3 天新上架（按入库时间 created_at 算；没有入库时间的按否处理）
+  var FRESH_DAYS = 3;
+  function isFresh(ev) {
+    if (!ev.created_at) return false;
+    var t = new Date(ev.created_at).getTime();
+    if (Number.isNaN(t)) return false;
+    return (Date.now() - t) <= FRESH_DAYS * 86400000;
+  }
+  function byCreatedDesc(a, b) {
+    var ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+    var tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+    if (ta !== tb) return tb - ta;
+    return a.start_date < b.start_date ? 1 : -1;
+  }
+
   function eventRowHTML(ev) {
     var today = todayStr();
     var st = statusOf(ev, today);
@@ -796,6 +811,7 @@
     }
     if (st === 'ending') badges += '<span class="badge badge-ending">今日截止</span>';
     if (st === 'upcoming') badges += '<span class="badge badge-upcoming">即将开始</span>';
+    if (isFresh(ev)) badges += '<span class="badge badge-fresh">新上架</span>';
     var dl = daysLeft(ev);
     if (st === 'active' && dl >= 1 && dl <= 3) badges += '<span class="badge badge-soon">剩 ' + dl + ' 天</span>';
 
@@ -900,8 +916,14 @@
       fb.classList.toggle('active', state.followedOnly);
     }
 
+    // 分区：近 3 天新上架的放最前面单独一区，其余进行中的放下面
     var list = filteredTodayEvents();
-    $('todayList').innerHTML = list.map(eventRowHTML).join('');
+    var freshList = list.filter(isFresh).sort(byCreatedDesc);
+    var restList = list.filter(function (ev) { return !isFresh(ev); });
+    $('freshList').innerHTML = freshList.map(eventRowHTML).join('');
+    $('freshWrap').hidden = freshList.length === 0;
+    $('todayList').innerHTML = restList.map(eventRowHTML).join('');
+    $('todayListHead').hidden = restList.length === 0;
 
     // 即将开始（开始日期在今天之后，同样受类型/品类/搜索筛选）
     var upcoming = state.events
@@ -919,7 +941,7 @@
     var today = todayStr();
     var list = state.events
       .filter(function (ev) { return ev.type === 'new' && isActiveOn(ev, today); })
-      .sort(function (a, b) { return a.start_date < b.start_date ? 1 : -1; });
+      .sort(byCreatedDesc);
     $('newList').innerHTML = list.map(eventRowHTML).join('');
     $('newEmpty').hidden = list.length > 0;
   }
@@ -928,7 +950,7 @@
   function eventsOn(dateStr) {
     return state.events
       .filter(function (ev) { return isActiveOn(ev, dateStr); })
-      .sort(function (a, b) { return a.start_date < b.start_date ? -1 : 1; });
+      .sort(byCreatedDesc);
   }
 
   function renderCalendar() {
@@ -1083,6 +1105,7 @@
     if (st === 'ending') badges += '<span class="badge badge-ending">今日截止</span>';
     if (st === 'upcoming') badges += '<span class="badge badge-upcoming">即将开始</span>';
     if (st === 'ended') badges += '<span class="badge badge-upcoming">已结束</span>';
+    if (isFresh(ev)) badges += '<span class="badge badge-fresh">新上架</span>';
     var dl = daysLeft(ev);
     if (st === 'active' && dl >= 1 && dl <= 3) badges += '<span class="badge badge-soon">剩 ' + dl + ' 天</span>';
 

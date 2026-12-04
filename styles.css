@@ -440,6 +440,7 @@ html:not(.settled) .event-list .event-row:nth-child(10) { animation-delay: .45s;
 .badge-ending { background: var(--red); color: #fff; }
 .badge-soon { background: var(--user-soft); color: var(--user); }
 .badge-upcoming { background: #ece9e0; color: var(--ink-soft); }
+.badge-fresh { background: var(--gold, #A98A56); color: #fff; }
 .event-desc {
   margin: 6px 0 0;
   font-size: 13px;
