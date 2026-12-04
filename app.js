@@ -27,6 +27,7 @@
   var CHECKINS_KEY = 'lmrl_checkins_v1';          // 我的打卡（只存本地；人数统计走云端 checkins 表）
   var SORT_KEY = 'lmrl_sort_mode_v1';             // 今日活动排序：fresh=最新上线优先 / ending=快要结束优先
   var STORE_REPORTS_KEY = 'lmrl_store_reports_v1'; // 我报过的门店余量（防重复点）
+  var ENDING_COLLAPSED_KEY = 'lmrl_ending_collapsed_v1'; // 即将结束区是否收起
   var DEVICE_KEY = 'lmrl_device_id_v1';           // 匿名设备 id（打卡去重用，不含个人信息）
 
   // Supabase JS 客户端（只用于登录与购买记录云端同步；CDN 加载失败时为 null，
@@ -909,6 +910,14 @@
     }).slice(0, 6);
     $('endingList').innerHTML = endingList.map(eventRowHTML).join('');
     $('endingWrap').hidden = endingList.length === 0;
+    // 即将结束可收起/展开（记住选择，不想看的人可以收起来）
+    var endingCollapsed = loadJSON(ENDING_COLLAPSED_KEY, false);
+    $('endingList').hidden = !!endingCollapsed;
+    var etb = $('endingToggleBtn');
+    if (etb) {
+      etb.textContent = endingCollapsed ? '展开' : '收起';
+      etb.setAttribute('aria-expanded', endingCollapsed ? 'false' : 'true');
+    }
 
     // 只看关注 chip：有关注品牌时才出现，带数量
     var fb = $('followedOnlyBtn');
@@ -1621,6 +1630,15 @@
         renderToday();
       });
     });
+
+    // 即将结束收起/展开
+    var etb2 = $('endingToggleBtn');
+    if (etb2) {
+      etb2.addEventListener('click', function () {
+        saveJSON(ENDING_COLLAPSED_KEY, !loadJSON(ENDING_COLLAPSED_KEY, false));
+        renderToday();
+      });
+    }
 
     // 只看关注
     $('followedOnlyBtn').addEventListener('click', function () {

@@ -463,6 +463,8 @@ html:not(.settled) .event-list .event-row:nth-child(10) { animation-delay: .45s;
 .store-mine { font-size: 12px; color: var(--gold, #A98A56); }
 .store-btns { display: inline-flex; gap: 6px; }
 .btn-mini { padding: 3px 10px; font-size: 12px; border-radius: 999px; }
+.section-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.collapse-btn { flex: none; margin-top: 2px; }
 .event-desc {
   margin: 6px 0 0;
   font-size: 13px;
