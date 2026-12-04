@@ -345,6 +345,7 @@ html:not(.settled) .event-list .event-row:nth-child(10) { animation-delay: .45s;
 
 /* ===== 活动列表 ===== */
 .event-list { display: flex; flex-direction: column; gap: 12px; }
+.event-list[hidden] { display: none; }
 .event-row {
   display: flex;
   gap: 0;
