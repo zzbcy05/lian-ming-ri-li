@@ -1263,11 +1263,11 @@
     return '<span class="store-tag store-tag-out">🔴 已售罄 · ' + timeAgo(rep.created_at) + '</span>';
   }
 
-  function renderStoreList(ev, pois, reports) {
+  function renderStoreList(ev, pois, reports, keyword) {
     var box = $('storeBox');
     if (!box) return;
     var mine = myStoreReports();
-    box.innerHTML = '<div class="store-head">附近的「' + esc(ev.brand) + '」</div>' +
+    box.innerHTML = '<div class="store-head">附近的「' + esc(keyword || ev.brand) + '」</div>' +
       pois.map(function (p) {
         var nav = 'https://uri.amap.com/navigation?to=' + p.location.lng + ',' + p.location.lat + ',' +
           encodeURIComponent(p.name) + '&mode=walk&callnative=1&src=lianmingrili';
@@ -1296,7 +1296,7 @@
         var status = btn.getAttribute('data-report');
         postStoreReport(ev, poi, status).then(function () {
           reports[poi.id] = { status: status, store_name: poi.name, created_at: new Date().toISOString() };
-          renderStoreList(ev, pois, reports);
+          renderStoreList(ev, pois, reports, keyword);
           toast(status === 'in_stock' ? '已报告：这家还有周边，谢谢！' : '已报告：这家已售罄，谢谢！');
         });
       });
@@ -1321,12 +1321,23 @@
     });
   }
 
+  // 门店搜索关键词：优先用有线下门店的一方。brand 若像游戏/IP（手游/动漫等）且有 partner，改用 partner；
+  // 搜不到时再换另一方重试（防数据里 brand/partner 写反）。
+  function storeKeyword(ev) {
+    var brand = ev.brand || '';
+    var partner = (ev.partner || '').replace(/[《》「」]/g, '').trim();
+    var gameLike = /手游|游戏|动漫|动画|小说|电影|电视剧|网游|端游/.test(brand);
+    if (gameLike && partner) return { first: partner, second: brand };
+    return { first: brand, second: partner && partner !== brand ? partner : null };
+  }
+
   function openNearestStore(ev) {
     var box = $('storeBox');
     if (!box) { openStoreInAmap(ev, null); return; }
     if (AMAP_JS_KEY.indexOf('__') === 0 || !navigator.geolocation) { openStoreInAmap(ev, null); return; }
+    var kw = storeKeyword(ev);
     box.hidden = false;
-    box.innerHTML = '<p class="store-loading">正在定位，找附近的「' + esc(ev.brand) + '」…</p>';
+    box.innerHTML = '<p class="store-loading">正在定位，找附近的「' + esc(kw.first) + '」…</p>';
     navigator.geolocation.getCurrentPosition(
       function (pos) {
         var lng = pos.coords.longitude, lat = pos.coords.latitude;
@@ -1335,20 +1346,24 @@
             var center = (status === 'complete' && result.locations && result.locations[0])
               ? result.locations[0] : new AMap.LngLat(lng, lat);
             var ps = new AMap.PlaceSearch({ pageSize: 5, pageIndex: 1, extensions: 'base' });
-            ps.searchNearBy(ev.brand, center, 5000, function (st, res) {
-              var pois = (st === 'complete' && res.poiList && res.poiList.pois) ? res.poiList.pois : [];
-              if (!pois.length) {
-                box.innerHTML = '<p class="store-empty">附近 5 公里没搜到「' + esc(ev.brand) + '」门店，正在为你打开高德地图…</p>' +
-                  '<button class="btn btn-ghost btn-small" id="storeJumpBtn">没打开？点这里去高德地图搜</button>';
-                $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, lng + ',' + lat); });
-                openStoreInAmap(ev, lng + ',' + lat);
-                return;
-              }
-              pois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
-              fetchStoreReports(ev.id).then(function (reports) {
-                renderStoreList(ev, pois.slice(0, 3), reports);
+            var trySearch = function (keyword, isRetry) {
+              ps.searchNearBy(keyword, center, 5000, function (st, res) {
+                var pois = (st === 'complete' && res.poiList && res.poiList.pois) ? res.poiList.pois : [];
+                if (!pois.length && !isRetry && kw.second) { trySearch(kw.second, true); return; }
+                if (!pois.length) {
+                  box.innerHTML = '<p class="store-empty">附近 5 公里没搜到「' + esc(keyword) + '」门店，正在为你打开高德地图…</p>' +
+                    '<button class="btn btn-ghost btn-small" id="storeJumpBtn">没打开？点这里去高德地图搜</button>';
+                  $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, lng + ',' + lat); });
+                  openStoreInAmap(ev, lng + ',' + lat);
+                  return;
+                }
+                pois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
+                fetchStoreReports(ev.id).then(function (reports) {
+                  renderStoreList(ev, pois.slice(0, 3), reports, keyword);
+                });
               });
-            });
+            };
+            trySearch(kw.first, false);
           });
         }).catch(function () { openStoreInAmap(ev, lng + ',' + lat); });
       },
@@ -1365,7 +1380,7 @@
   // 跳转版：拿到定位后跳高德地图按品牌搜附近门店（手机上会尝试唤起高德 App）；
   // 拿不到定位就只带品牌关键词打开地图，由地图自己定位。
   function openStoreInAmap(ev, center) {
-    var kw = encodeURIComponent(ev.brand || '');
+    var kw = encodeURIComponent(storeKeyword(ev).first);
     var open = function (c) {
       var url = 'https://uri.amap.com/search?keyword=' + kw +
         (c ? '&center=' + c : '') +
