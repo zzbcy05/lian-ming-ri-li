@@ -1289,7 +1289,7 @@
           '</div></div>';
       }).join('') +
       '<p class="store-note">距离为直线距离，点店名打开高德导航。余量是到店网友的报告，不是品牌实时库存。</p>';
-    box.querySelectorAll('[data-report]').forEach(function (btn) {
+    Array.prototype.forEach.call(box.querySelectorAll('[data-report]'), function (btn) {
       btn.addEventListener('click', function () {
         var poi = pois.filter(function (p) { return String(p.id) === btn.getAttribute('data-store'); })[0];
         if (!poi) return;
@@ -1571,12 +1571,12 @@
   /* ================= 初始化与事件绑定 ================= */
   function setView(view) {
     state.view = view;
-    document.querySelectorAll('.tab').forEach(function (t) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
       var on = t.getAttribute('data-view') === view;
       t.classList.toggle('active', on);
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
-    document.querySelectorAll('.view').forEach(function (v) {
+    Array.prototype.forEach.call(document.querySelectorAll('.view'), function (v) {
       v.classList.toggle('active', v.id === 'view-' + view);
     });
     if (view === 'calendar') renderCalendar();
@@ -1593,7 +1593,7 @@
 
   function bindEvents() {
     // 顶部导航
-    document.querySelectorAll('.tab').forEach(function (t) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (t) {
       t.addEventListener('click', function () { setView(t.getAttribute('data-view')); });
     });
 
@@ -1601,7 +1601,7 @@
     $('typeChips').addEventListener('click', function (e) {
       var btn = e.target.closest('.chip');
       if (!btn) return;
-      document.querySelectorAll('#typeChips .chip').forEach(function (c) { c.classList.remove('active'); });
+      Array.prototype.forEach.call(document.querySelectorAll('#typeChips .chip'), function (c) { c.classList.remove('active'); });
       btn.classList.add('active');
       state.typeFilter = btn.getAttribute('data-type');
       renderToday();
@@ -1631,12 +1631,16 @@
       });
     });
 
-    // 即将结束收起/展开
+    // 即将结束收起/展开：直接改 DOM，不依赖整页重渲染（微信内置浏览器更稳）
     var etb2 = $('endingToggleBtn');
     if (etb2) {
       etb2.addEventListener('click', function () {
-        saveJSON(ENDING_COLLAPSED_KEY, !loadJSON(ENDING_COLLAPSED_KEY, false));
-        renderToday();
+        var next = !loadJSON(ENDING_COLLAPSED_KEY, false);
+        saveJSON(ENDING_COLLAPSED_KEY, next);
+        var el = $('endingList');
+        if (el) el.hidden = !!next;
+        etb2.textContent = next ? '展开' : '收起';
+        etb2.setAttribute('aria-expanded', next ? 'false' : 'true');
       });
     }
 
@@ -1678,9 +1682,9 @@
       }
       renderCalendar();
     });
-    document.querySelectorAll('.seg-btn').forEach(function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.seg-btn'), function (b) {
       b.addEventListener('click', function () {
-        document.querySelectorAll('.seg-btn').forEach(function (x) { x.classList.remove('active'); });
+        Array.prototype.forEach.call(document.querySelectorAll('.seg-btn'), function (x) { x.classList.remove('active'); });
         b.classList.add('active');
         state.calMode = b.getAttribute('data-mode');
         if (state.calMode === 'week') state.calCursor = mondayOf(new Date());
@@ -1701,17 +1705,17 @@
       openModal('addModal');
     });
     $('openPurchaseBtn').addEventListener('click', function () { openPurchaseForm({}); });
-    document.querySelectorAll('[data-close]').forEach(function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (b) {
       b.addEventListener('click', function () { closeModal(b.getAttribute('data-close')); });
     });
-    document.querySelectorAll('.modal-backdrop').forEach(function (bd) {
+    Array.prototype.forEach.call(document.querySelectorAll('.modal-backdrop'), function (bd) {
       bd.addEventListener('click', function (e) {
         if (e.target === bd) closeModal(bd.id);
       });
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        document.querySelectorAll('.modal-backdrop').forEach(function (bd) {
+        Array.prototype.forEach.call(document.querySelectorAll('.modal-backdrop'), function (bd) {
           if (!bd.hidden) closeModal(bd.id);
         });
       }
