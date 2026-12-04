@@ -39,24 +39,32 @@
 // ================= 配置区（想改搜集范围、查询词、模型，只改这里） =================
 const CONFIG = {
 // 搜索查询词：每天跑一次，每条查询消耗 1 个 Tavily credit。
-// 13 条查询 × 30 天 ≈ 390 credits/月，Tavily 免费额度每月 1000 credits，仍在额度内。
+// 19 条查询 × 30 天 ≈ 570 credits/月，Tavily 免费额度每月 1000 credits，仍在额度内。
+// 2026-12-04 调整：通用词搜到的台湾/日本新闻偏多、国内茶饮联名漏检，
+// 新增品牌定向查询（瑞幸/霸王茶姬/茉莉奶白/喜茶/星巴克中国/蜜雪冰城等）。
 QUERIES: [
 '奶茶 联名 新品 活动',
 '咖啡 联名 限定 活动',
 '奶茶 买一送一 优惠',
 '喜茶 瑞幸 霸王茶姬 奈雪 新联名',
+'瑞幸咖啡 联名 新品',
+'霸王茶姬 联名 活动',
+'茉莉奶白 喜茶 奈雪的茶 联名',
+'茶百道 古茗 沪上阿姨 联名',
+'星巴克中国 联名 限定',
+'蜜雪冰城 联名 新品',
 '肯德基 麦当劳 买一送一 优惠',
 '零食饮料 联名 限定 新品',
 '泡泡玛特 潮玩 联名 新品',
 '美妆 联名 限定 系列',
 '服饰 鞋包 联名 发售',
-'数码 家电 双11 优惠',
+'数码 家电 优惠 活动',
 '奶茶 新品 上新 新口味',
 '游戏 联名 周边 发售',
 '游戏周边 手办 新品',
 ],
 DAYS_BACK: 7, // 只搜最近一周内的新闻（Tavily time_range=week）
-SEARCH_RESULTS_PER_QUERY: 8, // 每条查询取几条结果
+SEARCH_RESULTS_PER_QUERY: 10, // 每条查询取几条结果
 
 // 模型：默认 Gemini 免费版。'gemini-3.5-flash-lite' 是当前免费额度的新项目推荐模型
 // （gemini-2.5-flash 已对新用户停用，2026 年 12 月 1 日下线）。
@@ -270,7 +278,7 @@ const numbered = results.map((r, i) =>
 `[${i + 1}] 标题：${r.title}\n 链接：${r.url}\n 日期：${r.published_date || '未知'}\n 摘要：${r.content}`
 ).join('\n\n');
 
-return `你是一个联名活动整理助手。下面是最近一周品牌联名、优惠活动与新品发售的搜索结果，请把它们整理成活动列表。
+return `你是一个联名活动整理助手。下面是最近一周品牌联名、优惠活动与新品发售的搜索结果，请把它们整理成活动列表。今天是 ${todayStr()}。
 
 搜索结果：
 ${numbered}
@@ -293,7 +301,8 @@ ${numbered}
 4. 不要编造任何信息：日期、价格、联名对象，搜索结果里没有就填 null 或合理留空，绝不猜测。
 5. 同一活动在多个搜索结果里出现时只保留一条（选信息最全的那条）。
 6. 不是品牌联名、优惠活动或新品发售的不要输出；已经明确结束的活动不要输出。
-7. 最多输出 ${CONFIG.MAX_EVENTS_PER_RUN} 条。`;
+7. 日期年份只能是今年或明年（跨年活动）：新闻里只写了月日没写年份的，一律按今年算，绝不能写成去年的年份。开始日期在 45 天以前、且没有未来结束日期的旧活动不要输出。
+8. 最多输出 ${CONFIG.MAX_EVENTS_PER_RUN} 条。`;
 }
 
 function extractJson(text) {
@@ -367,14 +376,42 @@ seenUrls.add(sourceUrl);
 
 const start = isValidDate(ev.start_date)? ev.start_date: todayStr();
 const end = isValidDate(ev.end_date)? ev.end_date: null;
+
+// 日期合理性检查（2026-12-04 新增）：模型曾把年份抽成 2025/2024，
+// 这类活动写进库也永远不显示。规则：
+// - 年份小于今年：先尝试把年份改成今年，改完落在近 60 天内则接受修正，否则丢弃；
+// - 开始超过 45 天前、且没有未来的结束日期：视为旧闻，丢弃；
+// - 已有结束日期且已结束：丢弃。
+const today = todayStr();
+const dayMs = 86400000;
+const daysBetween = (a, b) => Math.round((new Date(a + 'T00:00:00Z') - new Date(b + 'T00:00:00Z')) / dayMs);
+let fixedStart = start;
+if (Number(start.slice(0, 4)) < Number(today.slice(0, 4))) {
+const bumped = today.slice(0, 4) + start.slice(4);
+if (isValidDate(bumped) && Math.abs(daysBetween(bumped, today)) <= 60) {
+fixedStart = bumped;
+} else {
+skipped.push({ title, reason: `开始日期年份异常（${start}），已丢弃`});
+continue;
+}
+}
+if (end && end < today) {
+skipped.push({ title, reason: `活动已结束（${end}），已丢弃`});
+continue;
+}
+if (daysBetween(today, fixedStart) > 45 && !end) {
+skipped.push({ title, reason: `开始日期过旧（${fixedStart}），已丢弃`});
+continue;
+}
+
 valid.push({
 title: title.slice(0, 60),
 brand: brand.slice(0, 20),
 partner: ev.partner? String(ev.partner).trim().slice(0, 30): null,
 type: (ev.type === 'promo' || ev.type === 'bogo')? 'promo': (ev.type === 'new'? 'new': 'collab'),
 category: CATEGORIES.includes(ev.category)? ev.category: '其他',
-start_date: start,
-end_date: end && end >= start? end: null,
+start_date: fixedStart,
+end_date: end && end >= fixedStart? end: null,
 description: String(ev.description || '').trim().slice(0, 500) || '详情见来源链接。',
 price_note: ev.price_note? String(ev.price_note).trim().slice(0, 60): null,
 source_url: sourceUrl,
