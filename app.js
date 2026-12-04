@@ -25,6 +25,8 @@
   var PURCHASES_KEY = 'lmrl_purchases_v1';
   var FOLLOWED_KEY = 'lmrl_followed_brands_v1';   // 关注的品牌（只存本地）
   var CHECKINS_KEY = 'lmrl_checkins_v1';          // 我的打卡（只存本地；人数统计走云端 checkins 表）
+  var SORT_KEY = 'lmrl_sort_mode_v1';             // 今日活动排序：fresh=最新上线优先 / ending=快要结束优先
+  var STORE_REPORTS_KEY = 'lmrl_store_reports_v1'; // 我报过的门店余量（防重复点）
   var DEVICE_KEY = 'lmrl_device_id_v1';           // 匿名设备 id（打卡去重用，不含个人信息）
 
   // Supabase JS 客户端（只用于登录与购买记录云端同步；CDN 加载失败时为 null，
@@ -916,14 +918,29 @@
       fb.classList.toggle('active', state.followedOnly);
     }
 
-    // 分区：近 3 天新上架的放最前面单独一区，其余进行中的放下面
+    // 分区：近 3 天新上架的放最前面单独一区，其余进行中的放下面；
+    // 排序切到「快要结束」时不分区，全部按结束时间排（新上架标仍保留）
     var list = filteredTodayEvents();
-    var freshList = list.filter(isFresh).sort(byCreatedDesc);
-    var restList = list.filter(function (ev) { return !isFresh(ev); });
-    $('freshList').innerHTML = freshList.map(eventRowHTML).join('');
-    $('freshWrap').hidden = freshList.length === 0;
-    $('todayList').innerHTML = restList.map(eventRowHTML).join('');
-    $('todayListHead').hidden = restList.length === 0;
+    var sortMode = loadJSON(SORT_KEY, 'fresh');
+    var sfb = $('sortFreshBtn'), seb = $('sortEndingBtn');
+    if (sfb) sfb.classList.toggle('active', sortMode !== 'ending');
+    if (seb) seb.classList.toggle('active', sortMode === 'ending');
+    if (sortMode === 'ending') {
+      $('freshWrap').hidden = true;
+      $('todayList').innerHTML = list.map(eventRowHTML).join('');
+      $('todayListHead').hidden = list.length === 0;
+      $('todayListHead').querySelector('h2').textContent = '进行中 · 快结束的在前';
+      $('todayListHead').querySelector('p').textContent = '按结束时间排，越快结束越靠前。';
+    } else {
+      var freshList = list.filter(isFresh).sort(byCreatedDesc);
+      var restList = list.filter(function (ev) { return !isFresh(ev); });
+      $('freshList').innerHTML = freshList.map(eventRowHTML).join('');
+      $('freshWrap').hidden = freshList.length === 0;
+      $('todayList').innerHTML = restList.map(eventRowHTML).join('');
+      $('todayListHead').hidden = restList.length === 0;
+      $('todayListHead').querySelector('h2').textContent = '进行中';
+      $('todayListHead').querySelector('p').textContent = '快结束的排在前面。';
+    }
 
     // 即将开始（开始日期在今天之后，同样受类型/品类/搜索筛选）
     var upcoming = state.events
@@ -1124,6 +1141,7 @@
           '<div class="oc-name">' + esc(ev.order_name) + '</div>' +
           '<p class="oc-hint">' + esc(ev.order_hint || '微信搜索该小程序点单') + '（微信小程序无法从网页直接跳转）</p></div>'
         : '') +
+      '<div class="order-card" id="storeReportSummary" hidden></div>' +
       (state.checkinCounts[ev.id]
         ? '<p class="detail-count">已有 <strong>' + state.checkinCounts[ev.id] + ' 人</strong>买到了</p>'
         : '') +
@@ -1142,6 +1160,7 @@
 
     $('detailBody').innerHTML = html;
     openModal('detailModal');
+    renderStoreReportSummary(ev);
     $('detailBuyBtn').addEventListener('click', function () {
       closeModal('detailModal');
       openPurchaseForm({ event_id: ev.id, title: ev.title, brand: ev.brand });
@@ -1184,6 +1203,115 @@
     return m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
   }
 
+  // 门店周边余量（网友众包）：品牌不公开实时库存，到店用户报「还有/售罄」，显示近 48 小时最新报告
+  function timeAgo(iso) {
+    var ms = Date.now() - new Date(iso).getTime();
+    if (isNaN(ms) || ms < 0) return '';
+    var min = Math.floor(ms / 60000);
+    if (min < 1) return '刚刚';
+    if (min < 60) return min + ' 分钟前';
+    var h = Math.floor(min / 60);
+    if (h < 24) return h + ' 小时前';
+    return Math.floor(h / 24) + ' 天前';
+  }
+
+  // 返回 { store_id: {status, store_name, created_at} }（每家店最新一条）；表没建好/失败时返回 {}
+  function fetchStoreReports(eventId) {
+    if (!ONLINE) return Promise.resolve({});
+    var since = new Date(Date.now() - 48 * 3600000).toISOString();
+    return sbFetch('/store_reports?select=store_id,store_name,status,created_at' +
+      '&event_id=eq.' + encodeURIComponent(eventId) +
+      '&created_at=gte.' + encodeURIComponent(since) +
+      '&order=created_at.desc&limit=200')
+      .then(function (rows) {
+        var map = {};
+        (rows || []).forEach(function (r) { if (!map[r.store_id]) map[r.store_id] = r; });
+        return map;
+      })
+      .catch(function () { return {}; });
+  }
+
+  function myStoreReports() { return loadJSON(STORE_REPORTS_KEY, {}); }
+
+  function postStoreReport(ev, poi, status) {
+    var mine = myStoreReports();
+    var key = ev.id + '|' + poi.id;
+    mine[key] = { status: status, date: todayStr() };
+    saveJSON(STORE_REPORTS_KEY, mine);
+    if (!ONLINE) return Promise.resolve();
+    return sbFetch('/store_reports', {
+      method: 'POST',
+      body: JSON.stringify({
+        event_id: String(ev.id), store_id: String(poi.id), store_name: poi.name,
+        status: status, device_id: getDeviceId()
+      })
+    }).catch(function () { /* 表没建好时静默 */ });
+  }
+
+  function storeReportTag(rep) {
+    if (!rep) return '<span class="store-tag store-tag-none">暂无余量报告</span>';
+    if (rep.status === 'in_stock') return '<span class="store-tag store-tag-ok">🟢 有人报还有周边 · ' + timeAgo(rep.created_at) + '</span>';
+    return '<span class="store-tag store-tag-out">🔴 已售罄 · ' + timeAgo(rep.created_at) + '</span>';
+  }
+
+  function renderStoreList(ev, pois, reports) {
+    var box = $('storeBox');
+    if (!box) return;
+    var mine = myStoreReports();
+    box.innerHTML = '<div class="store-head">附近的「' + esc(ev.brand) + '」</div>' +
+      pois.map(function (p) {
+        var nav = 'https://uri.amap.com/navigation?to=' + p.location.lng + ',' + p.location.lat + ',' +
+          encodeURIComponent(p.name) + '&mode=walk&callnative=1&src=lianmingrili';
+        var rep = reports[p.id];
+        var my = mine[ev.id + '|' + p.id];
+        var reportedToday = my && my.date === todayStr();
+        return '<div class="store-row">' +
+          '<a class="store-link" href="' + nav + '" target="_blank" rel="noopener">' +
+            '<span class="store-main"><span class="store-name">' + esc(p.name) + '</span>' +
+            '<span class="store-addr">' + esc(p.address || '') + '</span></span>' +
+            '<span class="store-dist">' + fmtDistance(p.distance) + ' ›</span></a>' +
+          '<div class="store-report">' + storeReportTag(rep) +
+            (reportedToday
+              ? '<span class="store-mine">你今天报了：' + (my.status === 'in_stock' ? '还有' : '已售罄') + '</span>'
+              : '<span class="store-btns">' +
+                  '<button class="btn btn-ghost btn-mini" data-report="in_stock" data-store="' + esc(p.id) + '">还有周边</button>' +
+                  '<button class="btn btn-ghost btn-mini" data-report="sold_out" data-store="' + esc(p.id) + '">已售罄</button>' +
+                '</span>') +
+          '</div></div>';
+      }).join('') +
+      '<p class="store-note">距离为直线距离，点店名打开高德导航。余量是到店网友的报告，不是品牌实时库存。</p>';
+    box.querySelectorAll('[data-report]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var poi = pois.filter(function (p) { return String(p.id) === btn.getAttribute('data-store'); })[0];
+        if (!poi) return;
+        var status = btn.getAttribute('data-report');
+        postStoreReport(ev, poi, status).then(function () {
+          reports[poi.id] = { status: status, store_name: poi.name, created_at: new Date().toISOString() };
+          renderStoreList(ev, pois, reports);
+          toast(status === 'in_stock' ? '已报告：这家还有周边，谢谢！' : '已报告：这家已售罄，谢谢！');
+        });
+      });
+    });
+  }
+
+  // 详情打开时：有余量报告就在详情里汇总一行（不必先点最近门店）
+  function renderStoreReportSummary(ev) {
+    fetchStoreReports(ev.id).then(function (reports) {
+      var el = $('storeReportSummary');
+      if (!el) return;
+      var list = Object.keys(reports).map(function (k) { return reports[k]; })
+        .sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; });
+      if (!list.length) { el.hidden = true; return; }
+      var inStock = list.filter(function (r) { return r.status === 'in_stock'; });
+      var soldOut = list.filter(function (r) { return r.status === 'sold_out'; });
+      var parts = [];
+      if (inStock.length) parts.push('🟢 ' + inStock.slice(0, 2).map(function (r) { return esc(r.store_name) + '（' + timeAgo(r.created_at) + '报还有）'; }).join('、'));
+      if (soldOut.length) parts.push('🔴 ' + soldOut.slice(0, 2).map(function (r) { return esc(r.store_name) + '（' + timeAgo(r.created_at) + '报售罄）'; }).join('、'));
+      el.innerHTML = '<div class="oc-label">周边余量报告</div><p class="oc-hint">' + parts.join('<br>') + '<br>点「最近门店」可看你附近的店并帮忙报告。</p>';
+      el.hidden = false;
+    });
+  }
+
   function openNearestStore(ev) {
     var box = $('storeBox');
     if (!box) { openStoreInAmap(ev, null); return; }
@@ -1208,16 +1336,9 @@
                 return;
               }
               pois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
-              box.innerHTML = '<div class="store-head">附近的「' + esc(ev.brand) + '」</div>' +
-                pois.slice(0, 3).map(function (p) {
-                  var nav = 'https://uri.amap.com/navigation?to=' + p.location.lng + ',' + p.location.lat + ',' +
-                    encodeURIComponent(p.name) + '&mode=walk&callnative=1&src=lianmingrili';
-                  return '<a class="store-row" href="' + nav + '" target="_blank" rel="noopener">' +
-                    '<span class="store-main"><span class="store-name">' + esc(p.name) + '</span>' +
-                    '<span class="store-addr">' + esc(p.address || '') + '</span></span>' +
-                    '<span class="store-dist">' + fmtDistance(p.distance) + ' ›</span></a>';
-                }).join('') +
-                '<p class="store-note">距离为直线距离，点按打开高德导航。</p>';
+              fetchStoreReports(ev.id).then(function (reports) {
+                renderStoreList(ev, pois.slice(0, 3), reports);
+              });
             });
           });
         }).catch(function () { openStoreInAmap(ev, lng + ',' + lat); });
@@ -1489,6 +1610,16 @@
     $('searchInput').addEventListener('input', function (e) {
       state.search = e.target.value;
       renderToday();
+    });
+
+    // 排序切换：最新上线优先 / 快要结束优先（记住选择）
+    ['sortFreshBtn', 'sortEndingBtn'].forEach(function (id) {
+      var b = $(id);
+      if (!b) return;
+      b.addEventListener('click', function () {
+        saveJSON(SORT_KEY, b.getAttribute('data-sort'));
+        renderToday();
+      });
     });
 
     // 只看关注
