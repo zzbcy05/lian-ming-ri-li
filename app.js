@@ -1201,9 +1201,10 @@
             ps.searchNearBy(ev.brand, center, 5000, function (st, res) {
               var pois = (st === 'complete' && res.poiList && res.poiList.pois) ? res.poiList.pois : [];
               if (!pois.length) {
-                box.innerHTML = '<p class="store-empty">附近 5 公里没搜到「' + esc(ev.brand) + '」门店。</p>' +
-                  '<button class="btn btn-ghost btn-small" id="storeJumpBtn">去高德地图搜搜看</button>';
+                box.innerHTML = '<p class="store-empty">附近 5 公里没搜到「' + esc(ev.brand) + '」门店，正在为你打开高德地图…</p>' +
+                  '<button class="btn btn-ghost btn-small" id="storeJumpBtn">没打开？点这里去高德地图搜</button>';
                 $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, lng + ',' + lat); });
+                openStoreInAmap(ev, lng + ',' + lat);
                 return;
               }
               pois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
@@ -1222,9 +1223,10 @@
         }).catch(function () { openStoreInAmap(ev, lng + ',' + lat); });
       },
       function () {
-        box.innerHTML = '<p class="store-empty">没拿到定位，无法按距离找门店。</p>' +
-          '<button class="btn btn-ghost btn-small" id="storeJumpBtn">去高德地图搜「' + esc(ev.brand) + '」</button>';
+        box.innerHTML = '<p class="store-empty">没拿到定位，正在为你打开高德地图…</p>' +
+          '<button class="btn btn-ghost btn-small" id="storeJumpBtn">没打开？点这里去高德地图搜「' + esc(ev.brand) + '」</button>';
         $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, null); });
+        openStoreInAmap(ev, null);
       },
       { timeout: 8000, maximumAge: 300000 }
     );
