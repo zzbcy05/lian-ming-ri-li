@@ -441,6 +441,16 @@ html:not(.settled) .event-list .event-row:nth-child(10) { animation-delay: .45s;
 .badge-soon { background: var(--user-soft); color: var(--user); }
 .badge-upcoming { background: #ece9e0; color: var(--ink-soft); }
 .badge-fresh { background: var(--gold, #A98A56); color: #fff; }
+.store-box { margin-top: 14px; border: 1px solid var(--line, #e7e2d6); border-radius: 12px; padding: 12px 14px; background: var(--surface, #fffdf8); }
+.store-head { font-weight: 600; margin-bottom: 8px; }
+.store-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line, #eee7d8); text-decoration: none; color: inherit; }
+.store-row:first-of-type { border-top: none; }
+.store-main { display: flex; flex-direction: column; min-width: 0; }
+.store-name { font-weight: 600; }
+.store-addr { font-size: 13px; color: var(--ink-soft, #6b675c); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.store-dist { flex: none; color: var(--gold, #A98A56); font-weight: 600; }
+.store-note, .store-loading, .store-empty { font-size: 13px; color: var(--ink-soft, #6b675c); margin: 6px 0 0; }
+.btn-small { padding: 6px 12px; font-size: 13px; margin-top: 8px; }
 .event-desc {
   margin: 6px 0 0;
   font-size: 13px;

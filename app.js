@@ -1137,7 +1137,8 @@
         (ev.source_url
           ? '<a class="btn btn-ghost" href="' + esc(ev.source_url) + '" target="_blank" rel="noopener">查看来源</a>'
           : '') +
-      '</div>';
+      '</div>' +
+      '<div class="store-box" id="storeBox" hidden></div>';
 
     $('detailBody').innerHTML = html;
     openModal('detailModal');
@@ -1158,16 +1159,88 @@
     });
   }
 
-  // 最近门店：拿到定位后跳高德地图按品牌搜附近门店（手机上会尝试唤起高德 App）；
-  // 拿不到定位（拒绝授权/超时/不支持）就只带品牌关键词打开地图，由地图自己定位。
+  // 最近门店（站内版）：高德 JS API 按品牌搜附近门店，列出最近几家（带距离，点按导航）；
+  // key 未配置、接口加载失败或搜不到时，退回跳高德地图搜索的版本。
+  var AMAP_JS_KEY = '9a90c3465418522b71614b3b54497ab1'; // 高德 Web端 JS API Key（绑域名白名单，前端公开使用）
+  var AMAP_SECURITY_CODE = '3c4a553d7d91409e539fd3538bc5fbe4';
+  var amapLoading = null;
+
+  function loadAMap() {
+    if (window.AMap) return Promise.resolve(window.AMap);
+    if (amapLoading) return amapLoading;
+    amapLoading = new Promise(function (resolve, reject) {
+      window._AMapSecurityConfig = { securityJsCode: AMAP_SECURITY_CODE };
+      var s = document.createElement('script');
+      s.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(AMAP_JS_KEY) + '&plugin=AMap.PlaceSearch';
+      s.onload = function () { window.AMap ? resolve(window.AMap) : reject(new Error('amap not ready')); };
+      s.onerror = function () { reject(new Error('amap load failed')); };
+      document.head.appendChild(s);
+    });
+    return amapLoading;
+  }
+
+  function fmtDistance(m) {
+    if (m == null || isNaN(m)) return '';
+    return m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
+  }
+
   function openNearestStore(ev) {
+    var box = $('storeBox');
+    if (!box) { openStoreInAmap(ev, null); return; }
+    if (AMAP_JS_KEY.indexOf('__') === 0 || !navigator.geolocation) { openStoreInAmap(ev, null); return; }
+    box.hidden = false;
+    box.innerHTML = '<p class="store-loading">正在定位，找附近的「' + esc(ev.brand) + '」…</p>';
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        var lng = pos.coords.longitude, lat = pos.coords.latitude;
+        loadAMap().then(function (AMap) {
+          AMap.convertFrom([lng, lat], 'gps', function (status, result) {
+            var center = (status === 'complete' && result.locations && result.locations[0])
+              ? result.locations[0] : new AMap.LngLat(lng, lat);
+            var ps = new AMap.PlaceSearch({ pageSize: 5, pageIndex: 1, extensions: 'base' });
+            ps.searchNearBy(ev.brand, center, 5000, function (st, res) {
+              var pois = (st === 'complete' && res.poiList && res.poiList.pois) ? res.poiList.pois : [];
+              if (!pois.length) {
+                box.innerHTML = '<p class="store-empty">附近 5 公里没搜到「' + esc(ev.brand) + '」门店。</p>' +
+                  '<button class="btn btn-ghost btn-small" id="storeJumpBtn">去高德地图搜搜看</button>';
+                $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, lng + ',' + lat); });
+                return;
+              }
+              pois.sort(function (a, b) { return (a.distance || 0) - (b.distance || 0); });
+              box.innerHTML = '<div class="store-head">附近的「' + esc(ev.brand) + '」</div>' +
+                pois.slice(0, 3).map(function (p) {
+                  var nav = 'https://uri.amap.com/navigation?to=' + p.location.lng + ',' + p.location.lat + ',' +
+                    encodeURIComponent(p.name) + '&mode=walk&callnative=1&src=lianmingrili';
+                  return '<a class="store-row" href="' + nav + '" target="_blank" rel="noopener">' +
+                    '<span class="store-main"><span class="store-name">' + esc(p.name) + '</span>' +
+                    '<span class="store-addr">' + esc(p.address || '') + '</span></span>' +
+                    '<span class="store-dist">' + fmtDistance(p.distance) + ' ›</span></a>';
+                }).join('') +
+                '<p class="store-note">距离为直线距离，点按打开高德导航。</p>';
+            });
+          });
+        }).catch(function () { openStoreInAmap(ev, lng + ',' + lat); });
+      },
+      function () {
+        box.innerHTML = '<p class="store-empty">没拿到定位，无法按距离找门店。</p>' +
+          '<button class="btn btn-ghost btn-small" id="storeJumpBtn">去高德地图搜「' + esc(ev.brand) + '」</button>';
+        $('storeJumpBtn').addEventListener('click', function () { openStoreInAmap(ev, null); });
+      },
+      { timeout: 8000, maximumAge: 300000 }
+    );
+  }
+
+  // 跳转版：拿到定位后跳高德地图按品牌搜附近门店（手机上会尝试唤起高德 App）；
+  // 拿不到定位就只带品牌关键词打开地图，由地图自己定位。
+  function openStoreInAmap(ev, center) {
     var kw = encodeURIComponent(ev.brand || '');
-    var open = function (center) {
+    var open = function (c) {
       var url = 'https://uri.amap.com/search?keyword=' + kw +
-        (center ? '&center=' + center : '') +
+        (c ? '&center=' + c : '') +
         '&view=map&coordinate=wgs84&callnative=1&src=lianmingrili';
       window.open(url, '_blank', 'noopener');
     };
+    if (center) { open(center); return; }
     if (!navigator.geolocation) { open(null); return; }
     var done = false;
     var timer = setTimeout(function () { if (!done) { done = true; open(null); } }, 5000);
