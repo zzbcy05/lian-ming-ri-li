@@ -899,8 +899,8 @@
       box.hidden = true;
     }
 
-    // 即将结束（3 天内结束，含今日；最多 6 条）
-    var endingList = active.filter(function (ev) {
+    // 即将结束（3 天内结束，含今日；最多 6 条；同样受类型/品类/搜索筛选）
+    var endingList = active.filter(passesListFilters).filter(function (ev) {
       var d = daysLeft(ev);
       return d >= 0 && d <= 3;
     }).sort(function (a, b) {
