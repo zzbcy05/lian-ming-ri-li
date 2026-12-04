@@ -441,9 +441,9 @@ return Array.isArray(rows)? rows: [];
 
 function dedupeAgainstDb(valid, existingRows) {
 const existingUrls = new Set(existingRows.map((r) => normalizeUrl(r.source_url)).filter(Boolean));
-const existingTitles = new Set(
-existingRows.map((r) => `${String(r.brand || '').trim().toLowerCase()}|${String(r.title || '').trim().toLowerCase()}`)
-);
+// 标题去重键：去掉空格与标点，避免「2027新春」与「2027 新春」这类写法差异绕过去重
+const titleKey = (brand, title) => `${String(brand || '').trim().toLowerCase()}|${String(title || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')}`;
+const existingTitles = new Set(existingRows.map((r) => titleKey(r.brand, r.title)));
 const fresh = [];
 const skipped = [];
 for (const ev of valid) {
@@ -451,7 +451,7 @@ if (existingUrls.has(normalizeUrl(ev.source_url))) {
 skipped.push({ title: ev.title, reason: '来源链接已在日历里'});
 continue;
 }
-if (existingTitles.has(`${ev.brand.toLowerCase()}|${ev.title.toLowerCase()}`)) {
+if (existingTitles.has(titleKey(ev.brand, ev.title))) {
 skipped.push({ title: ev.title, reason: '同品牌同名活动已在日历里'});
 continue;
 }
