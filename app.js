@@ -1633,7 +1633,8 @@
 
     // 即将结束收起/展开：直接改 DOM，不依赖整页重渲染（微信内置浏览器更稳）
     var etb2 = $('endingToggleBtn');
-    if (etb2) {
+    if (etb2 && !etb2.getAttribute('data-bound')) {
+      etb2.setAttribute('data-bound', '1');
       etb2.addEventListener('click', function () {
         var next = !loadJSON(ENDING_COLLAPSED_KEY, false);
         saveJSON(ENDING_COLLAPSED_KEY, next);

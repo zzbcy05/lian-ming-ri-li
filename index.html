@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="description" content="活动日历：每天的品牌联名、优惠活动与新品上新，一本大家共享的日历。">
 <title>活动日历 · 今天有什么活动</title>
-<link rel="stylesheet" href="styles.css?v=20261204d">
+<link rel="stylesheet" href="styles.css?v=20261204e">
 </head>
 <body>
 
@@ -425,6 +425,28 @@
 <!-- 二维码生成（分享图用；本地文件，不依赖 CDN） -->
 <script src="js/qrcode.min.js"></script>
 <script src="config.js"></script>
-<script src="app.js?v=20261204d"></script>
+<script src="app.js?v=20261204e"></script>
+<script>
+// 兜底：微信等内置浏览器可能缓存旧版 app.js，导致新按钮没人响应；
+// 这段内联脚本随页面一起更新，若 app.js 未绑定收起按钮就由它绑定（防重复绑定）。
+(function () {
+  var btn = document.getElementById('endingToggleBtn');
+  if (!btn || btn.getAttribute('data-bound')) return;
+  btn.setAttribute('data-bound', '1');
+  var KEY = 'lmrl_ending_collapsed_v1';
+  function read() { try { return JSON.parse(localStorage.getItem(KEY)) === true; } catch (e) { return false; } }
+  function apply(c) {
+    var el = document.getElementById('endingList');
+    if (el) el.hidden = !!c;
+    btn.textContent = c ? '展开' : '收起';
+  }
+  apply(read());
+  btn.addEventListener('click', function () {
+    var next = !read();
+    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch (e) {}
+    apply(next);
+  });
+})();
+</script>
 </body>
 </html>
