@@ -288,7 +288,7 @@ ${numbered}
 2. 每个活动一个对象，字段如下（字段名必须是英文）：
 - title（必填）：活动名，如「喜茶 × 合味道「喜茶面馆」」
 - brand（必填）：实际售卖、有线下门店的商家品牌，如「喜茶」「霸王茶姬」。注意：游戏、动漫、小说、影视等 IP 不是 brand，哪怕标题里 IP 写在前面（如「逆水寒×霸王茶姬」），brand 也必须是卖东西的一方「霸王茶姬」
-- partner（可空）：联名对象，如「合味道」或游戏/动漫 IP 名；纯优惠活动填 null
+- partner（可空）：联名对象，如「合味道」或游戏/动漫 IP 名；纯优惠活动填 null。注意：只要活动里出现联名对象（标题或内容里有 IP/另一品牌），type 必须填 "collab" 且 partner 必须填该对象，绝不能因为标题写了「上新/系列上市」就填 "new" 并把 partner 留空
 - type（必填）：只能是 "collab"（联名）、"promo"（优惠活动）或 "new"（新品发售）；新品发售指没有联名对象、没有优惠、只是新产品上市
 - category（必填）：只能是 "奶茶"、"咖啡"、"餐饮美食"、"购物"、"美妆个护"、"服饰鞋包"、"潮玩手办"、"游戏文娱"、"数码家电"、"生活日用"、"其他" 之一（共 11 个）；分类规则：便利店/商超/电商平台/会员类活动归入"购物"，星巴克、瑞幸等咖啡品牌归入"咖啡"，餐饮、零食、饮品归入"餐饮美食"，不要用"综合"
 - start_date（必填）：开始日期，格式 YYYY-MM-DD；未知则填搜索结果里的发布日期
@@ -434,7 +434,7 @@ Authorization: `Bearer ${serviceKey}`,
 }
 
 async function fetchExistingEvents(supabaseUrl, serviceKey) {
-const url = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/events?select=source_url,title,brand`;
+const url = `${supabaseUrl.replace(/\/$/, '')}/rest/v1/events?select=source_url,title,brand,partner,start_date`;
 const rows = await fetchJson(url, { headers: sbHeaders(serviceKey)});
 return Array.isArray(rows)? rows: [];
 }
@@ -444,6 +444,19 @@ const existingUrls = new Set(existingRows.map((r) => normalizeUrl(r.source_url))
 // 标题去重键：去掉空格与标点，避免「2027新春」与「2027 新春」这类写法差异绕过去重
 const titleKey = (brand, title) => `${String(brand || '').trim().toLowerCase()}|${String(title || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')}`;
 const existingTitles = new Set(existingRows.map((r) => titleKey(r.brand, r.title)));
+// 同 brand+partner 且开始日期相差 ≤7 天视为同一活动（防改写标题绕过去重，如「系列」后缀、日期差一两天）
+const normName = (s) => String(s || '').replace(/[《》「」]/g, '').trim().toLowerCase();
+const pairKey = (brand, partner) => `${normName(brand)}|${normName(partner)}`;
+const existingPairs = existingRows
+.filter((r) => r.partner)
+.map((r) => ({ key: pairKey(r.brand, r.partner), start: r.start_date || ''}));
+const samePairNearDate = (ev) => {
+if (!ev.partner || !ev.start_date) return false;
+const t = Date.parse(ev.start_date);
+if (Number.isNaN(t)) return false;
+return existingPairs.some((p) => p.key === pairKey(ev.brand, ev.partner)
+&& Math.abs(Date.parse(p.start) - t) <= 7 * 86400000);
+};
 const fresh = [];
 const skipped = [];
 for (const ev of valid) {
@@ -453,6 +466,10 @@ continue;
 }
 if (existingTitles.has(titleKey(ev.brand, ev.title))) {
 skipped.push({ title: ev.title, reason: '同品牌同名活动已在日历里'});
+continue;
+}
+if (samePairNearDate(ev)) {
+skipped.push({ title: ev.title, reason: '同品牌同联名对象且日期接近，疑似同一活动'});
 continue;
 }
 fresh.push(ev);
