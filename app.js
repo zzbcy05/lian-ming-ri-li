@@ -761,9 +761,9 @@
   }
 
   /* ================= 渲染：今日活动 ================= */
-  function passesListFilters(ev) {
+  function passesListFilters(ev, ignoreType) {
     var q = state.search.trim().toLowerCase();
-    if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return false;
+    if (!ignoreType && state.typeFilter !== 'all' && ev.type !== state.typeFilter) return false;
     if (state.followedOnly && state.followedBrands.indexOf(ev.brand) === -1) return false;
     if (state.categoryFilter !== 'all' && displayCategory(ev) !== state.categoryFilter) return false;
     if (q) {
@@ -775,10 +775,12 @@
 
   function filteredTodayEvents() {
     var today = todayStr();
+    // 搜索时（或类型选了「新品」时）新品也纳入今日结果，否则新品全站搜不到（2026-12-05 修复）
+    var includeNew = state.search.trim() !== '' || state.typeFilter === 'new';
     return state.events
       .filter(function (ev) { return isActiveOn(ev, today); })
-      .filter(function (ev) { return ev.type !== 'new'; })
-      .filter(passesListFilters)
+      .filter(function (ev) { return ev.type !== 'new' || includeNew; })
+      .filter(function (ev) { return passesListFilters(ev); })
       .sort(function (a, b) {
         // 先按结束时间排（没结束日期的按开始日+30 天算），再按开始时间
         var ea = effectiveEndDate(a), eb = effectiveEndDate(b);
@@ -850,8 +852,10 @@
     if (!box) return;
     var today = todayStr();
     var counts = {};
+    var includeNew = state.search.trim() !== '' || state.typeFilter === 'new';
     state.events.forEach(function (ev) {
-      if (!isActiveOn(ev, today) || ev.type === 'new') return;
+      if (!isActiveOn(ev, today)) return;
+      if (ev.type === 'new' && !includeNew) return;
       if (state.typeFilter !== 'all' && ev.type !== state.typeFilter) return;
       if (state.followedOnly && state.followedBrands.indexOf(ev.brand) === -1) return;
       var q = state.search.trim().toLowerCase();
@@ -881,11 +885,15 @@
     });
     var ending = active.filter(function (ev) { return effectiveEndDate(ev) === today; });
 
-    // 顶部摘要
+    // 顶部摘要（今日页口径不含新品，新品单独报数，免得和纵览日历的总数对不上）
     var upcomingCount = state.events.filter(function (ev) {
       return ev.start_date > today && ev.type !== 'new';
     }).length;
+    var newActiveCount = state.events.filter(function (ev) {
+      return isActiveOn(ev, today) && ev.type === 'new';
+    }).length;
     $('todaySummary').textContent = '今天 ' + active.length + ' 个活动进行中' +
+      (newActiveCount ? ' · 另有 ' + newActiveCount + ' 个新品在「上新」页' : '') +
       (ending.length ? ' · ' + ending.length + ' 个今日截止' : '') +
       (upcomingCount ? ' · ' + upcomingCount + ' 个即将上线' : '');
 
@@ -900,7 +908,11 @@
     }
 
     // 即将结束（3 天内结束，含今日；最多 6 条；同样受类型/品类/搜索筛选）
-    var endingList = active.filter(passesListFilters).filter(function (ev) {
+    var includeNew = state.search.trim() !== '' || state.typeFilter === 'new';
+    var endingBase = includeNew
+      ? state.events.filter(function (ev) { return isActiveOn(ev, today); })
+      : active;
+    var endingList = endingBase.filter(function (ev) { return passesListFilters(ev); }).filter(function (ev) {
       var d = daysLeft(ev);
       return d >= 0 && d <= 3;
     }).sort(function (a, b) {
@@ -953,8 +965,8 @@
 
     // 即将开始（开始日期在今天之后，同样受类型/品类/搜索筛选）
     var upcoming = state.events
-      .filter(function (ev) { return ev.start_date > today && ev.type !== 'new'; })
-      .filter(passesListFilters)
+      .filter(function (ev) { return ev.start_date > today && (ev.type !== 'new' || includeNew); })
+      .filter(function (ev) { return passesListFilters(ev); })
       .sort(function (a, b) { return a.start_date < b.start_date ? -1 : 1; });
     $('upcomingList').innerHTML = upcoming.map(eventRowHTML).join('');
     $('upcomingWrap').hidden = upcoming.length === 0;
@@ -967,8 +979,12 @@
     var today = todayStr();
     var list = state.events
       .filter(function (ev) { return ev.type === 'new' && isActiveOn(ev, today); })
+      .filter(function (ev) { return passesListFilters(ev, true); })
       .sort(byCreatedDesc);
     $('newList').innerHTML = list.map(eventRowHTML).join('');
+    $('newEmpty').textContent = state.search.trim() !== ''
+      ? '没有搜到符合条件的新品，换个词试试。'
+      : '最近没有新品上新。';
     $('newEmpty').hidden = list.length > 0;
   }
 
@@ -1040,10 +1056,12 @@
     var ds = state.selectedDate;
     var d = parseDate(ds);
     var weekNames = ['日', '一', '二', '三', '四', '五', '六'];
+    var evs = eventsOn(ds);
+    var dayNewCount = evs.filter(function (ev) { return ev.type === 'new'; }).length;
     $('dayDetailTitle').textContent =
       (d.getMonth() + 1) + '月' + d.getDate() + '日 · 星期' + weekNames[d.getDay()] +
-      (ds === todayStr() ? '（今天）' : '');
-    var evs = eventsOn(ds);
+      (ds === todayStr() ? '（今天）' : '') +
+      ' · 共 ' + evs.length + ' 条' + (dayNewCount ? '（含 ' + dayNewCount + ' 条新品上新）' : '');
     $('dayList').innerHTML = evs.map(eventRowHTML).join('');
     $('dayEmpty').hidden = evs.length > 0;
   }
@@ -1634,6 +1652,7 @@
     $('searchInput').addEventListener('input', function (e) {
       state.search = e.target.value;
       renderToday();
+      renderNew();
     });
 
     // 排序切换：最新上线优先 / 快要结束优先（记住选择）
